@@ -6,6 +6,11 @@
 //              Telemetry::formatFrame (aynı 19 alanlı TEL v2 satırı, kendi seq'i)
 //              → TelLineRing (HTTP) + esp_mqtt_client_enqueue (MQTT)
 //
+// SATIR MODU (yalnız [env:esp32s3_e22bridge]): kuyruk yok; satırlar zaten
+// hazırdır (AKS'in E22'ye yazdığı TEL satırları, S3 UART'tan) ve
+// WifiTelemetry_pushLine ile AYNI ring + MQTT yoluna girer. seq satırın
+// kendi seq'idir (AKS'in sayacı) — istemcilerin since= sözleşmesi bozulmaz.
+//
 // Engellememe kuralı: WiFi_Task ağ G/Ç'si YAPMAZ. MQTT gönderimini MQTT
 // task'ı (outbox), HTTP'yi httpd task'ı yapar; WiFi_Task yalnız kuyruğa koyar,
 // böylece task watchdog'u ağ gecikmesinden etkilenmez.
@@ -70,6 +75,9 @@ std::atomic<bool> s_mqttUp{false};
 std::atomic<uint32_t> s_lastSeq{0};
 std::atomic<uint32_t> s_ipAddr{0};  // esp_ip4_addr_t.addr (ağ bayt sırası)
 std::atomic<uint32_t> s_mqttDropCount{0};
+int (*s_statusExtra)(char*, size_t) = nullptr;  // köprü sayaçları (JSON parçası)
+
+constexpr const char* kMode = AKS_S3_E22BRIDGE ? "e22bridge" : (AKS_S3_WIFITEST ? "sim" : "aks");
 
 char s_topicTel[64];
 char s_topicStatus[64];
@@ -94,16 +102,25 @@ int formatStatusJson(char* out, size_t len, bool online) {
         lines = s_ring.count();
         xSemaphoreGive(s_ringMutex);
     }
-    return snprintf(out, len,
+    int n = snprintf(out, len,
                     "{\"online\":%s,\"fw\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,"
                     "\"mqtt\":%s,\"lastSeq\":%lu,\"lines\":%u,\"uptimeMs\":%lu,"
-                    "\"mqttDrops\":%lu,\"test\":true,\"sim\":%s}",
+                    "\"mqttDrops\":%lu,\"test\":true,\"sim\":%s,\"mode\":\"%s\"",
                     online ? "true" : "false", FW_VERSION, ip, currentRssi(),
                     s_mqttUp.load() ? "true" : "false",
                     (unsigned long)s_lastSeq.load(), (unsigned)lines,
                     (unsigned long)(esp_timer_get_time() / 1000LL),
                     (unsigned long)s_mqttDropCount.load(),
-                    AKS_S3_WIFITEST ? "true" : "false");
+                    AKS_S3_WIFITEST ? "true" : "false", kMode);
+    if (n <= 0 || static_cast<size_t>(n) >= len) return -1;
+    if (s_statusExtra != nullptr) {
+        const int e = s_statusExtra(out + n, len - static_cast<size_t>(n));
+        if (e > 0 && static_cast<size_t>(n + e) < len) n += e;
+    }
+    if (static_cast<size_t>(n) + 1 >= len) return -1;
+    out[n++] = '}';
+    out[n] = '\0';
+    return n;
 }
 
 // ---------------------------------------------------------------------------
@@ -157,7 +174,7 @@ esp_err_t handleTelemetryCsv(httpd_req_t* req) {
 }
 
 esp_err_t handleStatus(httpd_req_t* req) {
-    char json[256];
+    char json[384];
     const int n = formatStatusJson(json, sizeof(json), true);
     httpd_resp_set_type(req, "application/json");
     addCommonHeaders(req);
@@ -311,6 +328,13 @@ bool initWifiStack() {
         return false;
     }
     esp_wifi_set_max_tx_power(static_cast<int8_t>(WIFI_TEL_MAX_TX_POWER_QDBM));
+#if WIFI_TEL_DISABLE_POWER_SAVE
+    // Modem uykusu (varsayılan WIFI_PS_MIN_MODEM) radyoyu DTIM aralıklarında
+    // uyutur; gelen HTTP isteği / ACK yüzlerce ms gecikebilir ve telefonun
+    // hotspot'unda ara ara 2-6 sn'lik boşluklar görüldü. Kapatınca gecikme
+    // düşer, akım birkaç on mA artar (yalnız S3 build'lerinde açık).
+    esp_wifi_set_ps(WIFI_PS_NONE);
+#endif
     ESP_LOGW(TAG, "Wi-Fi TEST telemetri yolu AKTIF — hotspot '%s' (yaris build'i degil)", WIFI_TEL_SSID);
     return true;
 }
@@ -369,7 +393,7 @@ void vTask_WiFi_Telemetry(void*) {
 
         if (s_mqttUp.load() && (now - lastStatus) >= pdMS_TO_TICKS(WIFI_TEL_STATUS_PERIOD_MS)) {
             lastStatus = now;
-            char json[256];
+            char json[384];
             const int n = formatStatusJson(json, sizeof(json), true);
             if (n > 0) esp_mqtt_client_enqueue(s_mqtt, s_topicStatus, json, n, 1, 1, true);
         }
@@ -387,6 +411,35 @@ void vTask_WiFi_Telemetry(void*) {
 }
 
 }  // namespace
+
+bool WifiTelemetry_pushLine(const char* line, size_t len, uint32_t seq) {
+    if (s_ringMutex == nullptr || line == nullptr || len < 3 ||
+        len > LORA_TEL_FRAME_MAX_BYTES) {
+        return false;
+    }
+    bool restarted = false;
+    if (xSemaphoreTake(s_ringMutex, pdMS_TO_TICKS(20)) != pdTRUE) return false;
+    if (!s_ring.empty() && seq <= s_ring.newestSeq()) {
+        // AKS yeniden başladı (seq 0'dan saymaya döndü): eski yüksek seq'li
+        // satırlar since= aramasını bozmasın.
+        s_ring.clear();
+        restarted = true;
+    }
+    s_ring.push(seq, line, len);
+    xSemaphoreGive(s_ringMutex);
+    if (restarted) ESP_LOGW(TAG, "Kaynak seq geriye gitti (AKS yeniden basladi?) — HTTP tamponu sifirlandi");
+    if (s_mqtt != nullptr && s_wifiUp.load()) {
+        if (esp_mqtt_client_enqueue(s_mqtt, s_topicTel, line, static_cast<int>(len) - 2, 0, 0, true) < 0) {
+            s_mqttDropCount.fetch_add(1);
+        }
+    }
+    s_lastSeq.store(seq);
+    return true;
+}
+
+bool WifiTelemetry_isWifiUp() { return s_wifiUp.load(); }
+bool WifiTelemetry_isMqttUp() { return s_mqttUp.load(); }
+void WifiTelemetry_setStatusExtra(int (*fn)(char*, size_t)) { s_statusExtra = fn; }
 
 void WifiTelemetry_start(QueueHandle_t telemetryQueue) {
     s_queue = telemetryQueue;

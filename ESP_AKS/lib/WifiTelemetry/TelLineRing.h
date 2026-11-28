@@ -38,6 +38,13 @@ class TelLineRing {
         return true;
     }
 
+    // Tamponu boşaltır. E22 köprüsü: AKS yeniden başlayıp seq 0'dan saymaya
+    // dönünce eski (yüksek seq'li) satırlar since= aramasını bozmasın diye.
+    void clear() {
+        head_ = 0;
+        count_ = 0;
+    }
+
     size_t count() const { return count_; }
     bool empty() const { return count_ == 0; }
     uint32_t newestSeq() const { return at(count_ - 1).seq; }  // empty() ise anlamsız

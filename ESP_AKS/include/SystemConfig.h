@@ -735,6 +735,32 @@ static_assert(
 #ifndef AKS_S3_WIFITEST
 #define AKS_S3_WIFITEST 0
 #endif
+// ESP32-S3 E22 KÖPRÜSÜ build'i ([env:esp32s3_e22bridge]): S3, AKS
+// anakartındaki E22 LoRa modülünün YERİNE takılır (LoRa'nın çalışmadığı
+// durum için yedek yol). AKS firmware'i DEĞİŞMEZ: E22'ye yazdığı TEL
+// satırlarını S3 UART'tan okur, Wi-Fi'den yayınlar ve AKS'e 0xB0 heartbeat
+// verir. Kaynak: src/s3_e22bridge_main.cpp. Araç build'lerinde 0.
+#ifndef AKS_S3_E22BRIDGE
+#define AKS_S3_E22BRIDGE 0
+#endif
+// Köprü pinleri (S3 DevKitC-1). Seçim: strapping (0/3/45/46), USB (19/20),
+// UART0 (43/44), flash/PSRAM (26-37) pinlerinden uzak, genel amaçlı GPIO.
+//   S3 GPIO5 (RX) <- E22 yuvası RXD  <- AKS IO16 (LORA_TX_PIN)
+//   S3 GPIO6 (TX) -> E22 yuvası TXD  -> AKS IO17 (LORA_RX_PIN)  [heartbeat]
+//   S3 GPIO7      -> E22 yuvası AUX  -> AKS IO35 (sürekli 1 = "modül hazır")
+//   M0/M1 (AKS IO25/IO26) bağlanmaz. GND ortak OLMALI.
+#define E22BR_UART_NUM UART_NUM_1
+#define E22BR_RX_GPIO 5
+#define E22BR_TX_GPIO 6
+#define E22BR_AUX_GPIO 7
+#define E22BR_UART_BAUD 9600     // = LORA_UART_BAUD (AKS↔E22 yerel hız)
+#define E22BR_HB_PERIOD_MS 1000U // UKS'in ~1 Hz heartbeat'i gibi; AKS LINK_TIMEOUT_MS=9 sn
+// 1: heartbeat yalnız MQTT (HiveMQ) de bağlıyken → MQTT koparsa AKS
+//    tamponlar ve sonra replay eder (web'e giden veri kaybolmaz).
+// 0: Wi-Fi IP'si yeterli (HiveMQ'suz, logger'ın ESP'den doğrudan çektiği test).
+#ifndef E22BR_HB_REQUIRE_MQTT
+#define E22BR_HB_REQUIRE_MQTT 0
+#endif
 // Öncelik: HER ŞEYİN altında (HMI=2'den de düşük). Task core 1'e sabitlenir;
 // Wi-Fi sürücüsü / lwIP / MQTT task'ları da sdkconfig.esp32dev_wifi'de core
 // 1'e alındı → core 0'daki CAN/LoRa/HMI'yi preempt etmezler.
@@ -747,6 +773,13 @@ static_assert(
 // Maks. TX gücü (0.25 dBm birimi; 52 = 13 dBm). Telefon hotspot'u yakında
 // olduğundan tam güç (20 dBm) gerekmez; akım tepelerini (brownout riski) azaltır.
 #define WIFI_TEL_MAX_TX_POWER_QDBM 52
+// Wi-Fi güç tasarrufu (modem uykusu) kapalı mı? 1 → gecikme düşük, akım
+// biraz yüksek. Yalnız S3 build'lerinde (ayrı/USB beslemeli test kartı,
+// E22 köprüsü) açık; AKS anakartında (esp32dev_wifi) brownout payı için
+// varsayılan uyku korunur.
+#ifndef WIFI_TEL_DISABLE_POWER_SAVE
+#define WIFI_TEL_DISABLE_POWER_SAVE (AKS_S3_WIFITEST || AKS_S3_E22BRIDGE)
+#endif
 
 // --- Motor Sürücüsü Entegrasyon Bayrağı ---
 #ifndef MOTOR_DRIVER_PRESENT

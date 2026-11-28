@@ -122,6 +122,24 @@ void test_rejects_overlong_and_empty_lines(void) {
     TEST_ASSERT_TRUE(r.empty());
 }
 
+// E22 köprüsü: AKS yeniden başlayınca (seq 0'a döner) tampon boşaltılır;
+// sonra yeni satırlar since= ile normal okunur.
+static void test_clear_then_restart_from_zero() {
+    Ring r;
+    r.push(100, "a\r\n", 3);
+    r.push(101, "b\r\n", 3);
+    r.clear();
+    TEST_ASSERT_TRUE(r.empty());
+    r.push(0, "c\r\n", 3);
+    r.push(1, "d\r\n", 3);
+    char out[32];
+    uint32_t last = 0;
+    const size_t n = r.collect(r.startIndex(true, 0, 10), out, sizeof(out), &last);
+    TEST_ASSERT_EQUAL(3, (int)n);
+    TEST_ASSERT_EQUAL_UINT32(1, last);
+    TEST_ASSERT_EQUAL_UINT32(0, r.oldestSeq());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_empty_ring_returns_nothing);
@@ -134,5 +152,6 @@ int main(int, char**) {
     RUN_TEST(test_collect_never_splits_lines);
     RUN_TEST(test_index_after_survives_wrap);
     RUN_TEST(test_rejects_overlong_and_empty_lines);
+    RUN_TEST(test_clear_then_restart_from_zero);
     return UNITY_END();
 }

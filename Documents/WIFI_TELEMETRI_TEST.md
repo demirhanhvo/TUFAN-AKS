@@ -68,6 +68,53 @@ Flash 4 MB varsayılır, daha büyük flash'lı kartlarda da çalışır. Gerçe
 verisiyle test istenirse S3'e bir 3,3 V CAN transceiver (ör. SN65HVD230)
 bağlanıp S3'te var olan pinler seçilmelidir — bu yapılmadı.
 
+## ESP32-S3 E22 köprüsü (`esp32s3_e22bridge`) — LoRa çalışmazsa yedek yol
+
+LoRa (E22, 433 MHz) hedef menzilde çalışmazsa kullanılacak yedek yol. S3,
+AKS anakartındaki **E22 modülünün yerine** onun yuvasına bağlanır;
+**AKS firmware'i değişmez** (yarış build'i `esp32dev` olduğu gibi kalır).
+
+```
+AKS ESP32 ──UART2 9600, IO16──> S3 GPIO5 ── TEL satırları ──> Wi-Fi (HTTP + MQTT)
+AKS ESP32 <──UART2, IO17─────── S3 GPIO6 ── 0xB0 heartbeat (yukarı yol hazırken)
+AKS IO35 (AUX) <─────────────── S3 GPIO7 = 1 ("modül hazır")
+```
+
+| E22 yuvası | AKS pini | S3 (DevKitC-1) |
+|---|---|---|
+| RXD (AKS'in gönderdiği) | IO16 | **GPIO5** (UART1 RX) |
+| TXD (AKS'e giden) | IO17 | **GPIO6** (UART1 TX) |
+| AUX | IO35 | **GPIO7** (çıkış, sürekli 1) |
+| M0 / M1 | IO25 / IO26 | bağlanmaz |
+| GND | — | **GND — ortak olmalı** |
+| VCC | — | bağlanmaz: S3'ü ayrı 5 V ile (12→5 V buck / powerbank) besleyin |
+
+İki taraf da 3,3 V lojik — seviye dönüştürücü gerekmez. Wi-Fi TX tepeleri
+(~300–500 mA) E22 yuvasının beslemesinden çekilmesin diye S3 ayrı beslenir.
+Pinler `include/SystemConfig.h` "E22 KÖPRÜSÜ" bölümünde (`E22BR_*`).
+
+Davranış (AKS kodu değişmeden, LoRa'daki gibi):
+
+- **Heartbeat:** AKS (`UplinkScheduler`) yalnız 0xB0 aldığı sürece "link UP"
+  sayıp TEL yollar. Köprü Wi-Fi hazırken saniyede bir 0xB0 verir
+  (`E22BR_HB_REQUIRE_MQTT=1` ile MQTT de bağlı olmalı).
+- **Kopukluk:** Wi-Fi koparsa heartbeat kesilir → AKS ~9 sn sonra link DOWN
+  der, satırları `OfflineBuffer`'a yazar; Wi-Fi dönünce heartbeat başlar ve
+  AKS biriken satırları **replay** eder → veri kaybolmaz.
+- **E22 ayar komutları:** AKS boot'ta (ve uzun DOWN'da) E22'yi ayarlamaya
+  çalışır; köprü cevap vermez → AKS logunda E22 ayar hatası görünür
+  (zararsız), ikili komut baytları köprüde çöp olarak atılır.
+- **Hız:** AKS LoRa'ya 1 Hz yollar (`LORA_TX_PERIOD_MS`), bu yolda da veri
+  **1 Hz**'tir (S3 simülatöründe 5 Hz'ti). LoRa zamanlamasına dokunulmadı.
+- **Sahte veri YOK:** `/status` → `"sim":false,"mode":"e22bridge"` ve köprü
+  sayaçları (`aksLines`, `aksBad`, `aksLastMsAgo`, `hbSent`, `hbOn`,
+  `uartBytes`). `aksLastMsAgo` = -1 ise AKS'ten hiç satır gelmemiştir
+  (kablo / GND / baud kontrol).
+
+Yükleme: `LC_ALL=C.UTF-8 pio run -e esp32s3_e22bridge --target upload`
+(sdkconfig `esp32s3_wifitest` ile ortak). PC tarafı (logger, sayfa,
+TUFAN-monitor) aynen kullanılır.
+
 ## PC tarafı: kayıt ve arayüz
 
 ```
@@ -130,8 +177,12 @@ Hotspot'a bağlanan herkes okuyabilir.
 
 ## Bilinen riskler / doğrulanmadı
 
-- `esp32s3_wifitest` build'i derleniyor (RAM 56,5 KB / 320 KB, Flash
-  991 KB / 1,5 MB) ama **kart üstünde çalıştırılmadı**.
+- `esp32s3_wifitest` S3 kartında çalıştı (hotspot'a bağlandı, logger +
+  sayfa + monitor veri aldı); HiveMQ'ya gerçek kimlikle bağlanılmadı.
+- `esp32s3_e22bridge` derleniyor (RAM 56,6 KB, Flash 1,01 MB / 1,5 MB),
+  saf parçaları native testli (`test_native_e22_bridge`: AKS'in gerçek
+  `sendStatus` çıktısı bayt bayt aynı toplanıyor), ama **AKS kartına
+  bağlanıp denenmedi**.
 
 - Wi-Fi TX akım tepeleri (~250–400 mA) AKS beslemesinde **brownout**
   yaratabilir. TX gücü 13 dBm'e kısıldı; boot logundaki `RESET SEBEBI`
