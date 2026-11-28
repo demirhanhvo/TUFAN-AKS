@@ -179,10 +179,22 @@ Hotspot'a bağlanan herkes okuyabilir.
 
 - `esp32s3_wifitest` S3 kartında çalıştı (hotspot'a bağlandı, logger +
   sayfa + monitor veri aldı); HiveMQ'ya gerçek kimlikle bağlanılmadı.
-- `esp32s3_e22bridge` derleniyor (RAM 56,6 KB, Flash 1,01 MB / 1,5 MB),
-  saf parçaları native testli (`test_native_e22_bridge`: AKS'in gerçek
-  `sendStatus` çıktısı bayt bayt aynı toplanıyor), ama **AKS kartına
-  bağlanıp denenmedi**.
+- `esp32s3_e22bridge` gerçek AKS kartıyla **masada** denendi (CAN'a bağlı
+  değil): AKS satırları bozuksuz, seq boşluğu yok, heartbeat ile link UP;
+  logger + sayfa + monitor aldı. Değerler 0'dı (CAN'da BMS/motor yok →
+  geçerlilik bayrakları 0, doğru davranış). **Araçta CAN bağlıyken ve S3
+  AKS 5V'undan beslenirken denenmedi.** Masa testinde AKS açılıştan ~25 sn
+  sonra bir kez yeniden başlamış görünüyor (seq 27 → 0); elle reset mi,
+  kendiliğinden mi doğrulanmadı — AKS seri logundan `RESET SEBEBI` bakılmalı.
+- Gecikme (köprü, 1 Hz, 3 dk): S3'te Wi-Fi güç tasarrufu kapalıyken
+  (`WIFI_TEL_DISABLE_POWER_SAVE`, yalnız S3 build'leri) ve logger 0,2 sn
+  çekerken varış aralığı p90 1,87 → 1,21 sn, en uzun boşluk 23,5 → 2,5 sn.
+  Kalan ~2 sn'lik tek tük gecikmeler büyük olasılıkla telefon hotspot'unun
+  güç tasarrufundan.
+- Masada S3 USB'den beslenirken AKS 5V'u S3'ün 5V pinine **bağlanmamalı**
+  (DevKitC'de 5V pini ile USB VBUS arasında diyot yok). Araçta (USB yok)
+  AKS 5V'undan beslenebilir; 5V regülatöründe ≥1 A pay ve S3 5V–GND'ye
+  220–470 µF önerilir.
 
 - Wi-Fi TX akım tepeleri (~250–400 mA) AKS beslemesinde **brownout**
   yaratabilir. TX gücü 13 dBm'e kısıldı; boot logundaki `RESET SEBEBI`
