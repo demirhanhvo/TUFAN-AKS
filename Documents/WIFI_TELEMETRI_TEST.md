@@ -147,7 +147,8 @@ Hotspot'a bağlanan herkes okuyabilir.
 - `<MQTT_TEL_TOPIC_BASE>/status`: 10 sn'de bir durum JSON'u (retained). Kopunca
   LWT `{"online":false}` yayınlanır.
 - Kopukluk sırasında en fazla ~8 KB satır outbox'ta bekler, fazlası düşer
-  (`mqttDrops`).
+  (`mqttDrops`). Outbox'ta 30 sn'den uzun bekleyen mesaj sessizce silinir
+  (sayaca yansımaz); gönderim döngüsü 50 ms (bkz. "Bilinen riskler").
 
 ## Kurulum
 
@@ -181,9 +182,20 @@ Hotspot'a bağlanan herkes okuyabilir.
 
 - `esp32s3_wifitest` S3 kartında çalıştı (hotspot'a bağlandı, logger +
   sayfa + monitor veri aldı).
-- `esp32s3_e22bridge` EMQX Cloud'a gerçek kimlikle bağlandı ve logger
-  MQTT ile broker'a bağlandı (2026-11-29); AKS kapalıydı → bulut
-  üzerinden uçtan uca TEL satırı henüz görülmedi.
+- Bulut üzerinden uçtan uca (2026-11-29): gerçek AKS (masa) → S3 köprü →
+  EMQX Cloud → logger, 139 satır, kayıp/bozuk 0 (S3 USB beslemeli). S3 AKS
+  5V'undan beslenince de yeniden başlamadı.
+- **MQTT gönderim hızı (düzeltildi):** ESP-IDF MQTT istemcisi kuyruktaki
+  (enqueue) mesajlardan her döngüde yalnız birini gönderir; gelen veri
+  yokken döngü `CONFIG_MQTT_POLL_READ_TIMEOUT_MS` (varsayılan 1000 ms) kadar
+  bekler → en fazla ~1 mesaj/sn. Fazlası kuyrukta birikir ve 30 sn sonra
+  (`CONFIG_MQTT_OUTBOX_EXPIRED_TIMEOUT_MS`) **sessizce silinir**
+  (`mqttDrops` artmaz). Köprüde AKS replay yaparken (~1,5 satır/sn) her 3
+  satırdan 1'i kayboldu; `esp32dev_wifi` (5 Hz) ve `esp32s3_wifitest` de
+  etkilenirdi. Wi-Fi sdkconfig'lerinde bu süre **50 ms**'ye indirildi
+  (`CONFIG_MQTT_USE_CUSTOM_CONFIG=y`); S3 simülatörüyle 5 Hz EMQX üzerinden
+  30 sn'de 149 satır, kayıp 0 ölçüldü. Köprüde AKS replay'i yeni ayarla
+  henüz ölçülmedi. Yarış build'i (`esp32dev`) etkilenmez.
 - `esp32s3_e22bridge` gerçek AKS kartıyla **masada** denendi (CAN'a bağlı
   değil): AKS satırları bozuksuz, seq boşluğu yok, heartbeat ile link UP;
   logger + sayfa + monitor aldı. Değerler 0'dı (CAN'da BMS/motor yok →
