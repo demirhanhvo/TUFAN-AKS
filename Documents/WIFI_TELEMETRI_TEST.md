@@ -14,7 +14,7 @@ CAN_Task ──xQueueOverwrite──> TEL_sensorDataQueue ──peek──> LoRa
 WiFi_Task (5 Hz): SysStateDerive + sanitize (LoRa ile aynı)
                   → Telemetry::formatFrame → aynı 19 alanlı "TEL,2,..." satırı
                   ├─> TelLineRing (son 150 satır) ──> HTTP  GET /telemetry.csv?since=<seq>
-                  └─> esp_mqtt_client_enqueue ──> HiveMQ Cloud (TLS) <kök>/tel
+                  └─> esp_mqtt_client_enqueue ──> EMQX Cloud (TLS) <kök>/tel
 ```
 
 - Satır formatı LoRa ile **birebir aynıdır** (ortak `Telemetry::formatFrame`).
@@ -118,7 +118,7 @@ TUFAN-monitor) aynen kullanılır.
 ## PC tarafı: kayıt ve arayüz
 
 ```
-HiveMQ ──> logger.py (TUFAN-UKS-TELEMETRY/pc/wifi-telemetri)
+EMQX ──> logger.py (TUFAN-UKS-TELEMETRY/pc/wifi-telemetri)
              ├─ logs/wifi_*.csv          kalıcı kayıt
              └─ http://<pc>:8080         kayıtlı verinin web adresi
                   ├─ /                   canlı sayfa (geçmiş + canlı)
@@ -154,8 +154,10 @@ Hotspot'a bağlanan herkes okuyabilir.
 1. `cp ESP_AKS/include/WifiSecrets.example.h ESP_AKS/include/WifiSecrets.h`
    ve değerleri doldur (dosya `.gitignore`'dadır).
    - Hotspot **2.4 GHz** olmalı, WPA2.
-   - HiveMQ Cloud → Access Management: ESP32 için PUBLISH izinli bir kimlik,
-     tarayıcı için ayrı bir SUBSCRIBE kimliği önerilir.
+   - Broker: EMQX Cloud Serverless (ücretsiz kota; HiveMQ'nun ücretsiz planı
+     artık açılamıyor). Access Control → Authentication: ESP32 için
+     `tufan-aks`, PC/logger için `tufan-pc` ayrı kimlikler.
+   - Şifrede ters bölü (`\`) varsa `WifiSecrets.h` içinde `\\` yazılmalı.
 2. Derle ve yükle:
    ```
    cd ESP_AKS
@@ -178,7 +180,10 @@ Hotspot'a bağlanan herkes okuyabilir.
 ## Bilinen riskler / doğrulanmadı
 
 - `esp32s3_wifitest` S3 kartında çalıştı (hotspot'a bağlandı, logger +
-  sayfa + monitor veri aldı); HiveMQ'ya gerçek kimlikle bağlanılmadı.
+  sayfa + monitor veri aldı).
+- `esp32s3_e22bridge` EMQX Cloud'a gerçek kimlikle bağlandı ve logger
+  MQTT ile broker'a bağlandı (2026-11-29); AKS kapalıydı → bulut
+  üzerinden uçtan uca TEL satırı henüz görülmedi.
 - `esp32s3_e22bridge` gerçek AKS kartıyla **masada** denendi (CAN'a bağlı
   değil): AKS satırları bozuksuz, seq boşluğu yok, heartbeat ile link UP;
   logger + sayfa + monitor aldı. Değerler 0'dı (CAN'da BMS/motor yok →

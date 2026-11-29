@@ -722,7 +722,7 @@ static_assert(
 
 // --- Wi-Fi TEST telemetri yolu (yalnız [env:esp32dev_wifi]) ---
 // LoRa'ya PARALEL, YALNIZ TEST/PİT amaçlı ikinci yol: ESP32 STA olarak bir
-// hotspot'a bağlanır, aynı 19 alanlı TEL v2 satırını MQTT (HiveMQ Cloud, TLS)
+// hotspot'a bağlanır, aynı 19 alanlı TEL v2 satırını MQTT (EMQX Cloud, TLS)
 // ile yayınlar ve `GET /telemetry.csv?since=<seq>` sunar. Yarış build'i
 // ([env:esp32dev]) bu bayrakla 0 derlenir → Wi-Fi kodu/yığını HİÇ linklenmez.
 // Ayrıntı: Documents/WIFI_TELEMETRI_TEST.md. Wi-Fi yolu hiçbir VCU/FAULT
@@ -755,9 +755,9 @@ static_assert(
 #define E22BR_AUX_GPIO 7
 #define E22BR_UART_BAUD 9600     // = LORA_UART_BAUD (AKS↔E22 yerel hız)
 #define E22BR_HB_PERIOD_MS 1000U // UKS'in ~1 Hz heartbeat'i gibi; AKS LINK_TIMEOUT_MS=9 sn
-// 1: heartbeat yalnız MQTT (HiveMQ) de bağlıyken → MQTT koparsa AKS
+// 1: heartbeat yalnız MQTT (EMQX) de bağlıyken → MQTT koparsa AKS
 //    tamponlar ve sonra replay eder (web'e giden veri kaybolmaz).
-// 0: Wi-Fi IP'si yeterli (HiveMQ'suz, logger'ın ESP'den doğrudan çektiği test).
+// 0: Wi-Fi IP'si yeterli (broker'sız, logger'ın ESP'den doğrudan çektiği test).
 #ifndef E22BR_HB_REQUIRE_MQTT
 #define E22BR_HB_REQUIRE_MQTT 0
 #endif
