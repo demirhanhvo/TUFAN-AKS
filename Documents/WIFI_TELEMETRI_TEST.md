@@ -101,6 +101,13 @@ Davranış (AKS kodu değişmeden, LoRa'daki gibi):
 - **Kopukluk:** Wi-Fi koparsa heartbeat kesilir → AKS ~9 sn sonra link DOWN
   der, satırları `OfflineBuffer`'a yazar; Wi-Fi dönünce heartbeat başlar ve
   AKS biriken satırları **replay** eder → veri kaybolmaz.
+- **Kopukluğun ilk ~9 sn'si (S3 geri gönderimi):** AKS link DOWN demeden önce
+  ~9 sn daha canlı satır yollar; o sırada S3'ün interneti yoktur. Satırlar
+  `TelLineRing`'e girer; `TelUplinkCursor` buluta verilen son seq'i izler ve
+  MQTT dönünce ring'de olup verilmemiş satırları sırayla yollar
+  (`/status` → `mqttResent`). Ring'den düşmüş satırlar `mqttDrops`'a eklenir.
+  Sınır: kopuş fark edilmeden önce QoS 0 ile "verildi" sayılan satırlar geri
+  gelmez (mobil veride ölü soket penceresi).
 - **E22 ayar komutları:** AKS boot'ta (ve uzun DOWN'da) E22'yi ayarlamaya
   çalışır; köprü cevap vermez → AKS logunda E22 ayar hatası görünür
   (zararsız), ikili komut baytları köprüde çöp olarak atılır.
@@ -195,7 +202,13 @@ Hotspot'a bağlanan herkes okuyabilir.
   etkilenirdi. Wi-Fi sdkconfig'lerinde bu süre **50 ms**'ye indirildi
   (`CONFIG_MQTT_USE_CUSTOM_CONFIG=y`); S3 simülatörüyle 5 Hz EMQX üzerinden
   30 sn'de 149 satır, kayıp 0 ölçüldü. Köprüde AKS replay'i yeni ayarla
-  henüz ölçülmedi. Yarış build'i (`esp32dev`) etkilenmez.
+  ölçüldü: hotspot 52 sn kapatıldı, 53 replay satırı kayıpsız. Yarış
+  build'i (`esp32dev`) etkilenmez.
+- **Kesintinin ilk ~9 sn'si (düzeltildi):** S3 geri gönderimi öncesi her
+  kesintide ~9 satır bulutta eksikti (seq 318–326). Geri gönderimle
+  (2026-11-29 18:16, hotspot ~4 dk kapalı) seq 1423–1431 buluta ulaştı,
+  `mqttResent`=21, `mqttDrops`=0. Tek eksik seq 1432: UART'ta bozuk geldi
+  (`aksBad`=1), geri gönderimle ilgisiz.
 - `esp32s3_e22bridge` gerçek AKS kartıyla **masada** denendi (CAN'a bağlı
   değil): AKS satırları bozuksuz, seq boşluğu yok, heartbeat ile link UP;
   logger + sayfa + monitor aldı. Değerler 0'dı (CAN'da BMS/motor yok →

@@ -4,7 +4,11 @@
 //                                                     └─peek──> WiFi_Task (bu dosya)
 //   WiFi_Task: 5 Hz → SysStateDerive + sanitize (LoRa ile aynı) →
 //              Telemetry::formatFrame (aynı 19 alanlı TEL v2 satırı, kendi seq'i)
-//              → TelLineRing (HTTP) + esp_mqtt_client_enqueue (MQTT)
+//              → TelLineRing (HTTP + MQTT gönderim kuyruğu)
+//   MQTT: WiFi_Task her turda ring'de olup buluta verilmemiş satırları sırayla
+//   esp_mqtt_client_enqueue'a verir (TelUplinkCursor). MQTT kopukken gelen
+//   satırlar (ör. köprüde AKS'in 9 sn'lik link-timeout penceresi) bağlantı
+//   dönünce gönderilir; ring'den düşen (150 satırdan eski) satırlar kaybolur.
 //
 // SATIR MODU (yalnız [env:esp32s3_e22bridge]): kuyruk yok; satırlar zaten
 // hazırdır (AKS'in E22'ye yazdığı TEL satırları, S3 UART'tan) ve
@@ -44,6 +48,7 @@
 
 #include "SysStateDerive.h"
 #include "TelLineRing.h"
+#include "TelUplinkCursor.h"
 #include "Telemetry.h"
 #include "TelemetrySanitize.h"
 #include "VehicleData.h"
@@ -75,6 +80,11 @@ std::atomic<bool> s_mqttUp{false};
 std::atomic<uint32_t> s_lastSeq{0};
 std::atomic<uint32_t> s_ipAddr{0};  // esp_ip4_addr_t.addr (ağ bayt sırası)
 std::atomic<uint32_t> s_mqttDropCount{0};
+std::atomic<uint32_t> s_mqttResentCount{0};  // bağlantı dönünce geriden gönderilen satır
+std::atomic<uint32_t> s_ringGen{0};         // ring.clear() sayacı (kaynak yeniden başladı)
+std::atomic<bool> s_mqttReconnected{false};
+TelUplinkCursor s_cursor;  // YALNIZ WiFi_Task (flushToMqtt) kullanır
+constexpr int kFlushMaxPerTick = 25;  // tur başına en fazla satır (WDT/outbox koruması)
 int (*s_statusExtra)(char*, size_t) = nullptr;  // köprü sayaçları (JSON parçası)
 
 constexpr const char* kMode = AKS_S3_E22BRIDGE ? "e22bridge" : (AKS_S3_WIFITEST ? "sim" : "aks");
@@ -105,12 +115,13 @@ int formatStatusJson(char* out, size_t len, bool online) {
     int n = snprintf(out, len,
                     "{\"online\":%s,\"fw\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,"
                     "\"mqtt\":%s,\"lastSeq\":%lu,\"lines\":%u,\"uptimeMs\":%lu,"
-                    "\"mqttDrops\":%lu,\"test\":true,\"sim\":%s,\"mode\":\"%s\"",
+                    "\"mqttDrops\":%lu,\"mqttResent\":%lu,\"test\":true,\"sim\":%s,\"mode\":\"%s\"",
                     online ? "true" : "false", FW_VERSION, ip, currentRssi(),
                     s_mqttUp.load() ? "true" : "false",
                     (unsigned long)s_lastSeq.load(), (unsigned)lines,
                     (unsigned long)(esp_timer_get_time() / 1000LL),
                     (unsigned long)s_mqttDropCount.load(),
+                    (unsigned long)s_mqttResentCount.load(),
                     AKS_S3_WIFITEST ? "true" : "false", kMode);
     if (n <= 0 || static_cast<size_t>(n) >= len) return -1;
     if (s_statusExtra != nullptr) {
@@ -247,6 +258,7 @@ void onMqttEvent(void*, esp_event_base_t, int32_t id, void*) {
     switch (static_cast<esp_mqtt_event_id_t>(id)) {
         case MQTT_EVENT_CONNECTED:
             s_mqttUp.store(true);
+            s_mqttReconnected.store(true);
             ESP_LOGI(TAG, "MQTT broker'a baglandi (%s)", s_topicTel);
             break;
         case MQTT_EVENT_DISCONNECTED:
@@ -339,6 +351,46 @@ bool initWifiStack() {
     return true;
 }
 
+// Ring'de olup buluta verilmemiş satırları sırayla MQTT kuyruğuna koyar.
+// YALNIZ WiFi_Task çağırır (s_cursor'un tek sahibi). Ring mutex'i yalnız satırı
+// kopyalarken tutulur; enqueue mutex DIŞINDA — köprünün pushLine'ı (Bridge_Task)
+// MQTT kilidini beklemesin. Outbox doluysa durur, kalan sonraki turda gider.
+void flushToMqtt(uint32_t* lastGen, bool* catchUp) {
+    if (s_mqtt == nullptr || !s_mqttUp.load()) return;
+    if (s_mqttReconnected.exchange(false)) *catchUp = true;
+    static char line[LORA_TEL_FRAME_MAX_BYTES];  // yalnız WiFi_Task; yığın payı dar (HWM ~800 B)
+    for (int k = 0; k < kFlushMaxPerTick; ++k) {
+        uint32_t seq = 0;
+        size_t len = 0;
+        uint32_t lost = 0;
+        const char* text = nullptr;
+        if (xSemaphoreTake(s_ringMutex, pdMS_TO_TICKS(20)) != pdTRUE) return;
+        const uint32_t gen = s_ringGen.load();
+        if (gen != *lastGen) {  // kaynak yeniden başladı → ring temizlendi
+            s_cursor.reset();
+            *lastGen = gen;
+        }
+        const bool have = s_cursor.nextUnsent(s_ring, &seq, &text, &len, &lost);
+        if (have) std::memcpy(line, text, len);
+        xSemaphoreGive(s_ringMutex);
+        if (lost != 0) s_mqttDropCount.fetch_add(lost);
+        if (!have) {
+            *catchUp = false;  // geride kalan yok
+            return;
+        }
+        if (len < 3) {  // olmamalı (push en az CRLF'li satır alır); atla
+            s_cursor.markSent(seq);
+            continue;
+        }
+        // CRLF'siz yayınla; enqueue engellemez (MQTT task gönderir).
+        if (esp_mqtt_client_enqueue(s_mqtt, s_topicTel, line, static_cast<int>(len) - 2, 0, 0, true) < 0) {
+            return;  // outbox dolu → sonraki tur
+        }
+        s_cursor.markSent(seq);
+        if (*catchUp) s_mqttResentCount.fetch_add(1);
+    }
+}
+
 void vTask_WiFi_Telemetry(void*) {
     // Init (PHY kalibrasyonu dahil) WDT kaydından ÖNCE: tek seferlik ve kısa,
     // ama 5 s TWDT'ye ağ/flash gecikmesi yüzünden takılma riski taşımasın.
@@ -356,6 +408,8 @@ void vTask_WiFi_Telemetry(void*) {
     TickType_t lastStatus = 0;
     TickType_t lastStackLog = xTaskGetTickCount();
     TickType_t wake = xTaskGetTickCount();
+    uint32_t flushGen = s_ringGen.load();
+    bool catchUp = false;
 
     while (true) {
         esp_task_wdt_reset();
@@ -374,16 +428,12 @@ void vTask_WiFi_Telemetry(void*) {
                     s_ring.push(seq, line, static_cast<size_t>(n));
                     xSemaphoreGive(s_ringMutex);
                 }
-                if (s_mqtt != nullptr && s_wifiUp.load()) {
-                    // CRLF'siz yayınla; enqueue engellemez (MQTT task gönderir).
-                    if (esp_mqtt_client_enqueue(s_mqtt, s_topicTel, line, n - 2, 0, 0, true) < 0) {
-                        s_mqttDropCount.fetch_add(1);
-                    }
-                }
                 s_lastSeq.store(seq);
                 ++seq;
             }
         }
+
+        flushToMqtt(&flushGen, &catchUp);
 
         if (!s_wifiUp.load() &&
             (now - lastReconnect) >= pdMS_TO_TICKS(WIFI_TEL_RECONNECT_MS)) {
@@ -423,16 +473,14 @@ bool WifiTelemetry_pushLine(const char* line, size_t len, uint32_t seq) {
         // AKS yeniden başladı (seq 0'dan saymaya döndü): eski yüksek seq'li
         // satırlar since= aramasını bozmasın.
         s_ring.clear();
+        s_ringGen.fetch_add(1);  // WiFi_Task'ın MQTT imleci de sıfırlansın
         restarted = true;
     }
     s_ring.push(seq, line, len);
     xSemaphoreGive(s_ringMutex);
-    if (restarted) ESP_LOGW(TAG, "Kaynak seq geriye gitti (AKS yeniden basladi?) — HTTP tamponu sifirlandi");
-    if (s_mqtt != nullptr && s_wifiUp.load()) {
-        if (esp_mqtt_client_enqueue(s_mqtt, s_topicTel, line, static_cast<int>(len) - 2, 0, 0, true) < 0) {
-            s_mqttDropCount.fetch_add(1);
-        }
-    }
+    if (restarted) ESP_LOGW(TAG, "Kaynak seq geriye gitti (AKS yeniden basladi?) — tampon sifirlandi");
+    // MQTT'ye WiFi_Task verir (flushToMqtt, ≤ WIFI_TEL_PERIOD_MS içinde);
+    // bağlantı yokken satır ring'de bekler.
     s_lastSeq.store(seq);
     return true;
 }

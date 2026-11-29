@@ -80,6 +80,17 @@ class TelLineRing {
         return written;
     }
 
+    // Mantıksal indeks i'deki satır (0 = en eski). i >= count() ise false.
+    // `*text` tampon içini gösterir: yalnız çağıranın mutex'i tutulurken geçerli.
+    bool lineAt(size_t i, uint32_t* seq, const char** text, size_t* len) const {
+        if (i >= count_) return false;
+        const Entry& e = at(i);
+        if (seq != nullptr) *seq = e.seq;
+        if (text != nullptr) *text = e.text;
+        if (len != nullptr) *len = e.len;
+        return true;
+    }
+
     // Parça parça gönderimde devam imleci: seq'i `afterSeq`ten büyük ilk
     // satırın indeksi (yoksa count()). Ring arada sarmış olsa da doğru çalışır.
     size_t indexAfter(uint32_t afterSeq) const {
