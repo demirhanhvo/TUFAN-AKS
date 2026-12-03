@@ -87,7 +87,7 @@ TelUplinkCursor s_cursor;  // YALNIZ WiFi_Task (flushToMqtt) kullanır
 constexpr int kFlushMaxPerTick = 25;  // tur başına en fazla satır (WDT/outbox koruması)
 int (*s_statusExtra)(char*, size_t) = nullptr;  // köprü sayaçları (JSON parçası)
 
-constexpr const char* kMode = AKS_S3_E22BRIDGE ? "e22bridge" : (AKS_S3_WIFITEST ? "sim" : "aks");
+constexpr const char* kMode = AKS_S3_E22BRIDGE ? "e22bridge" : "aks";
 
 char s_topicTel[64];
 char s_topicStatus[64];
@@ -115,14 +115,13 @@ int formatStatusJson(char* out, size_t len, bool online) {
     int n = snprintf(out, len,
                     "{\"online\":%s,\"fw\":\"%s\",\"ip\":\"%s\",\"rssi\":%d,"
                     "\"mqtt\":%s,\"lastSeq\":%lu,\"lines\":%u,\"uptimeMs\":%lu,"
-                    "\"mqttDrops\":%lu,\"mqttResent\":%lu,\"test\":true,\"sim\":%s,\"mode\":\"%s\"",
+                    "\"mqttDrops\":%lu,\"mqttResent\":%lu,\"test\":true,\"sim\":false,\"mode\":\"%s\"",
                     online ? "true" : "false", FW_VERSION, ip, currentRssi(),
                     s_mqttUp.load() ? "true" : "false",
                     (unsigned long)s_lastSeq.load(), (unsigned)lines,
                     (unsigned long)(esp_timer_get_time() / 1000LL),
                     (unsigned long)s_mqttDropCount.load(),
-                    (unsigned long)s_mqttResentCount.load(),
-                    AKS_S3_WIFITEST ? "true" : "false", kMode);
+                    (unsigned long)s_mqttResentCount.load(), kMode);
     if (n <= 0 || static_cast<size_t>(n) >= len) return -1;
     if (s_statusExtra != nullptr) {
         const int e = s_statusExtra(out + n, len - static_cast<size_t>(n));

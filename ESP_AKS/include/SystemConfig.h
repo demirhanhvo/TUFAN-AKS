@@ -730,11 +730,6 @@ static_assert(
 #ifndef WIFI_TELEMETRY_ENABLED
 #define WIFI_TELEMETRY_ENABLED 0
 #endif
-// ESP32-S3 test kartı build'i ([env:esp32s3_wifitest]): araç firmware'i
-// yerine s3_wifitest_main.cpp + SAHTE veri (TelSimulator). Araç build'lerinde 0.
-#ifndef AKS_S3_WIFITEST
-#define AKS_S3_WIFITEST 0
-#endif
 // ESP32-S3 E22 KÖPRÜSÜ build'i ([env:esp32s3_e22bridge]): S3, AKS
 // anakartındaki E22 LoRa modülünün YERİNE takılır (LoRa'nın çalışmadığı
 // durum için yedek yol). AKS firmware'i DEĞİŞMEZ: E22'ye yazdığı TEL
@@ -778,7 +773,7 @@ static_assert(
 // E22 köprüsü) açık; AKS anakartında (esp32dev_wifi) brownout payı için
 // varsayılan uyku korunur.
 #ifndef WIFI_TEL_DISABLE_POWER_SAVE
-#define WIFI_TEL_DISABLE_POWER_SAVE (AKS_S3_WIFITEST || AKS_S3_E22BRIDGE)
+#define WIFI_TEL_DISABLE_POWER_SAVE (AKS_S3_E22BRIDGE)
 #endif
 
 // --- Motor Sürücüsü Entegrasyon Bayrağı ---

@@ -33,40 +33,18 @@ WiFi_Task (5 Hz): SysStateDerive + sanitize (LoRa ile aynı)
   tek-app bölümü (`partitions_singleapp_large.csv`) kullanır. Normal firmware'i
   geri yüklemek tabloyu da geri yazar.
 
-## ESP32-S3 test kartı (`esp32s3_wifitest`)
+## ESP32-S3 kartı
 
-Wi-Fi testleri araç anakartı yerine bir **ESP32-S3 geliştirme kartında**
-(DevKitC-1 vb.) yapılır. S3 build'i araç firmware'i **değildir**:
+S3'te tek firmware vardır: aşağıdaki **E22 köprüsü** (`esp32s3_e22bridge`).
+Sahte veri üreten eski S3 simülatörü (`esp32s3_wifitest`, `TelSimulator`)
+bu daldan kaldırıldı; gerekirse `s3-simulator` dalında durur. Masada AKS
+yerine sahte veri için bir Arduino UNO köprüye bağlanır
+(`ESP_AKS/tools/sahte_aks_uno/README.md`).
 
-| | Araç (`esp32dev`, `esp32dev_wifi`) | Test kartı (`esp32s3_wifitest`) |
-|---|---|---|
-| Çip | ESP32 (Xtensa LX6, 2 çekirdek) | ESP32-S3 (Xtensa LX7, 2 çekirdek) |
-| Giriş noktası | `src/main.cpp` | `src/s3_wifitest_main.cpp` (`main.cpp` derlenmez — `src/CMakeLists.txt`) |
-| Veri kaynağı | CAN_Task (BMS + motor, TJA1050) | `Sim_Task` → `TelSimulator` (**sahte** veri) |
-| Wi-Fi yolu | `wifi_telemetry.cpp` | **aynı dosya** (formatFrame, ring, HTTP, MQTT) |
-| LoRa / Nextion / röle | var | yok |
-
-Neden ayrı giriş noktası: S3'te ESP32'nin GPIO 22–25'i hiç yoktur, 26–32
-dahili flash'a ayrılmıştır (çoğu modülde 33–37 de PSRAM'e). AKS pinleri
-(LoRa M0=IO25, M1=IO26, Nextion IO32/33, röle SPI IO23...) S3'te
-derlenmez/çalışmaz. S3'e hiçbir kablo bağlanmaz; yalnız USB.
-
-Sahte veri (`lib/WifiTelemetry/TelSimulator.h`, testi
-`test/test_native_wifi_sim`): 120 sn'lik döngü — bekleme (0 km/h,
-−0,3 A) → hızlanma (0→45 km/h, −55 A'e kadar) → seyir (40–50 km/h,
-−12..−20 A) → rejeneratif fren (+8 A) → bekleme. 24S LFP paket (76,8 V
-nominal, 100 Ah): SoC akımın integraliyle düşer, gerilim SoC'ye ve yük
-altındaki çökmeye göre değişir, sıcaklık yükle ısınır. Tüm değerler
-UKS'in `Decode_Line` aralık kontrollerinden geçer (testle doğrulanır).
-`sysState` araçtaki gibi akımdan türetilir. Durum JSON'unda `"sim":true`
-yazar; PC sayfası "SAHTE VERİ (S3 simülatör)" gösterir.
-
-Kurulum: `include/WifiSecrets.h` aynı dosyadır. Yükleme:
-`LC_ALL=C.UTF-8 pio run -e esp32s3_wifitest --target upload` — kartın
-**"UART"/"COM"** yazan USB portunu kullanın (seri log oradan gelir).
-Flash 4 MB varsayılır, daha büyük flash'lı kartlarda da çalışır. Gerçek CAN
-verisiyle test istenirse S3'e bir 3,3 V CAN transceiver (ör. SN65HVD230)
-bağlanıp S3'te var olan pinler seçilmelidir — bu yapılmadı.
+S3 build'i araç firmware'i **değildir**: `src/main.cpp` derlenmez
+(`src/CMakeLists.txt`), yerine `src/s3_e22bridge_main.cpp` +
+`wifi_telemetry.cpp` derlenir. Neden: S3'te ESP32'nin GPIO 22–25'i hiç
+yoktur, 26–32 dahili flash'a ayrılmıştır; AKS pinleri S3'te çalışmaz.
 
 ## ESP32-S3 E22 köprüsü (`esp32s3_e22bridge`) — LoRa çalışmazsa yedek yol
 
@@ -112,14 +90,14 @@ Davranış (AKS kodu değişmeden, LoRa'daki gibi):
   çalışır; köprü cevap vermez → AKS logunda E22 ayar hatası görünür
   (zararsız), ikili komut baytları köprüde çöp olarak atılır.
 - **Hız:** AKS LoRa'ya 1 Hz yollar (`LORA_TX_PERIOD_MS`), bu yolda da veri
-  **1 Hz**'tir (S3 simülatöründe 5 Hz'ti). LoRa zamanlamasına dokunulmadı.
+  **1 Hz**'tir (eski S3 simülatöründe 5 Hz'ti). LoRa zamanlamasına dokunulmadı.
 - **Sahte veri YOK:** `/status` → `"sim":false,"mode":"e22bridge"` ve köprü
   sayaçları (`aksLines`, `aksBad`, `aksLastMsAgo`, `hbSent`, `hbOn`,
   `uartBytes`). `aksLastMsAgo` = -1 ise AKS'ten hiç satır gelmemiştir
   (kablo / GND / baud kontrol).
 
 Yükleme: `LC_ALL=C.UTF-8 pio run -e esp32s3_e22bridge --target upload`
-(sdkconfig `esp32s3_wifitest` ile ortak). PC tarafı (logger, sayfa,
+(sdkconfig: `sdkconfig.esp32s3_e22bridge`). PC tarafı (logger, sayfa,
 TUFAN-monitor) aynen kullanılır.
 
 ## PC tarafı: kayıt ve arayüz
@@ -173,7 +151,7 @@ Hotspot'a bağlanan herkes okuyabilir.
    LC_ALL=C.UTF-8 pio device monitor
    ```
    Seri logda `Hotspot'a baglandi — IP ...` ve `MQTT broker'a baglandi` görülmeli.
-   (Test kartı için `-e esp32s3_wifitest`; bkz. yukarıdaki S3 bölümü.)
+   (S3 kartı için `-e esp32s3_e22bridge`; bkz. yukarıdaki köprü bölümü.)
 3. PC: `TUFAN-UKS-TELEMETRY/pc/wifi-telemetri` içinde `python logger.py`
    → tarayıcıda `http://localhost:8080`; UKS arayüzü için
    `python monitor.py --port WIFI` (bkz. oradaki README).
@@ -187,8 +165,8 @@ Hotspot'a bağlanan herkes okuyabilir.
 
 ## Bilinen riskler / doğrulanmadı
 
-- `esp32s3_wifitest` S3 kartında çalıştı (hotspot'a bağlandı, logger +
-  sayfa + monitor veri aldı).
+- Eski S3 simülatörü (`esp32s3_wifitest`, artık `s3-simulator` dalında) S3
+  kartında çalıştı (hotspot'a bağlandı, logger + sayfa + monitor veri aldı).
 - Bulut üzerinden uçtan uca (2026-11-29): gerçek AKS (masa) → S3 köprü →
   EMQX Cloud → logger, 139 satır, kayıp/bozuk 0 (S3 USB beslemeli). S3 AKS
   5V'undan beslenince de yeniden başlamadı.
