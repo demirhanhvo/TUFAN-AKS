@@ -5,7 +5,10 @@ veri vermek için. UNO, AKS'in E22'ye yazdığının aynısını yazar: 19 alanl
 `TEL,...` satırı, 9600 baud, saniyede 1 satır. Yalnız S3'ten 0xB0
 heartbeat gelirken gönderir. Heartbeat 9 sn kesilirse satırları biriktirir
 (en fazla 30), heartbeat dönünce her saniye 1 eskiyi de yeniden yollar.
-Veri **sahtedir** (120 sn'lik sürüş döngüsü).
+Veri **sahtedir**: hız A0'daki potansiyometreden gelir (0–60 km/h);
+motor devri/gerilimi, akım, çalışma modu ve sıcaklık hızdan türetilir,
+SoC akımla düşer. `.ino`'da `#define POT_HIZ 0` yapılırsa pot yerine
+120 sn'lik sürüş döngüsü kullanılır.
 
 ## Kablolama
 
@@ -18,6 +21,10 @@ UNO D3 (TX) ── 1 kΩ ──┬── S3 GPIO5 (RX)      ~3,3 V
 UNO D2 (RX) ───────────── S3 GPIO6 (TX)      3,3 V UNO'da "1" okunur
 UNO GND ───────────────── S3 GND             ortak GND şart
 ```
+
+Potansiyometre (10 kΩ civarı, değeri önemli değil): bir ucu **5V**, diğer
+ucu **GND**, orta ucu **A0**. Ters takılırsa hız ters döner (sağa
+çevirince azalır); uçları değiştirmek yeter.
 
 2 kΩ yoksa 1 kΩ + 2,2 kΩ (≈3,4 V) ya da 10 kΩ + 20 kΩ da olur. S3 GPIO7
 (AUX) bağlanmaz. İki kart da kendi USB'sinden beslenir.

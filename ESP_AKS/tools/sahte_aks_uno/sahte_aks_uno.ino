@@ -17,19 +17,28 @@
 //   UNO D2 (RX) ───────────── S3 GPIO6 (TX)      (3.3 V UNO'ya doğrudan girer)
 //   UNO GND ───────────────── S3 GND             ORTAK GND ŞART
 //
+//   Potansiyometre: uçlar UNO 5V ve GND, orta uç (silecek) A0.
+//
 // USB seri monitör (115200): gönderilen her satır ve link durumu.
 //
-// Veri SAHTEDİR: 120 sn'lik sürüş döngüsü (bekle → hızlan → seyir → yavaşla).
+// Veri SAHTEDİR. POT_HIZ 1 (varsayılan): hız A0'daki potansiyometreden
+// (0 – HIZ_MAX km/h); motor devri/gerilimi, akım, çalışma modu ve sıcaklık
+// hızdan türetilir, SoC akımla düşer. POT_HIZ 0: 120 sn'lik sürüş döngüsü
+// (bekle → hızlan → seyir → yavaşla), pot gerekmez.
 // SICAKLIK_TESTI 1 yapılırsa batarya sıcaklığı her döngüde 35 → 60 °C çıkar
 // (web panelindeki 40/55 °C uyarısını denemek için).
 
 #include <SoftwareSerial.h>
 
+#define POT_HIZ 1
 #define SICAKLIK_TESTI 0
 
 static const uint8_t PIN_S3_RX = 2;  // S3 GPIO6'dan heartbeat
 static const uint8_t PIN_S3_TX = 3;  // S3 GPIO5'e TEL (bölücü ile)
 static const long S3_BAUD = 9600;    // E22BR_UART_BAUD = LORA_UART_BAUD
+static const uint8_t PIN_POT = A0;   // potansiyometre orta ucu
+static const float HIZ_MAX = 60.0f;  // pot sonuna kadar çevrilince km/h
+static const float HIZ_OLU_BOLGE = 1.0f;  // bunun altı 0 km/h (bekleme)
 
 static const uint8_t PROTOCOL_VERSION = 2;    // LORA_PROTOCOL_VERSION
 static const uint8_t HEARTBEAT_BYTE = 0xB0;   // UKS_HEARTBEAT_BYTE
@@ -75,14 +84,27 @@ bool linkUp(uint32_t now) {
   return hbSeen && (now - lastHbMs) < LINK_TIMEOUT_MS;
 }
 
-// 120 sn'lik döngü: 0-10 bekle, 10-40 hızlan, 40-90 seyir, 90-110 yavaşla.
+// Potansiyometreden hız: 8 okumanın ortalaması (titremeyi azaltır).
+float potSpeed() {
+  uint16_t sum = 0;
+  for (uint8_t i = 0; i < 8; i++) sum += analogRead(PIN_POT);
+  const float spd = (sum / 8.0f) / 1023.0f * HIZ_MAX;
+  return spd < HIZ_OLU_BOLGE ? 0.0f : spd;
+}
+
 Sample makeSample(uint32_t now) {
   const float t = now / 1000.0f;
-  const float phase = fmod(t, 120.0f);
+  const float phase = fmod(t, 120.0f);  // SICAKLIK_TESTI de kullanır
+  (void)phase;  // POT_HIZ 1 ve SICAKLIK_TESTI 0 iken kullanılmaz
   float spd = 0;
+#if POT_HIZ
+  spd = potSpeed();
+#else
+  // 120 sn'lik döngü: 0-10 bekle, 10-40 hızlan, 40-90 seyir, 90-110 yavaşla.
   if (phase >= 10 && phase < 40) spd = (phase - 10) / 30.0f * 45.0f;
   else if (phase >= 40 && phase < 90) spd = 45.0f + 3.0f * sin(phase / 3.0f);
   else if (phase >= 90 && phase < 110) spd = 45.0f * (1.0f - (phase - 90) / 20.0f);
+#endif
 
   const float noise = random(0, 150) / 100.0f;
   const float cur = spd > 0 ? -(8.0f + spd * 0.25f + noise) : -(0.2f + noise / 7.5f);
@@ -153,8 +175,11 @@ void setup() {
   // S3 GPIO6'ya doğrudan bağlı olduğundan S3 kapalıyken/boot'ta pinine 5 V
   // yürür. Pull-up kapatılır (pin INPUT kalır); hattı S3'ün TX'i sürer.
   digitalWrite(PIN_S3_RX, LOW);
-  randomSeed(analogRead(A0));
+  randomSeed(analogRead(A5));  // A5 boşta (A0'da pot var)
   Serial.println(F("SAHTE AKS (UNO) - TEL 9600 baud D3, heartbeat D2. Veri SAHTE."));
+#if POT_HIZ
+  Serial.println(F("Hiz A0'daki potansiyometreden (0-60 km/h)"));
+#endif
 #if SICAKLIK_TESTI
   Serial.println(F("SICAKLIK_TESTI acik: sicaklik 35 -> 60 C"));
 #endif
